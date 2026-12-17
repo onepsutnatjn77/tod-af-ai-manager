@@ -106,6 +106,26 @@ def upload_via_api(repo: str, token: str, tag: str, title: str, notes: str, file
     return str(rel.get("html_url") or "")
 
 
+def _get_git_credential_token() -> str:
+    """Ask Git Credential Manager for the already-authenticated github.com token (never logged)."""
+    try:
+        p = subprocess.run(
+            ["git", "credential", "fill"],
+            input="protocol=https\nhost=github.com\n\n",
+            text=True,
+            capture_output=True,
+            timeout=10,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+        if p.returncode == 0:
+            for line in p.stdout.splitlines():
+                if line.startswith("password="):
+                    return line.split("=", 1)[1].strip()
+    except Exception:
+        pass
+    return ""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Package & publish Affinity AI Manager release to GitHub.")
     ap.add_argument("--build", action="store_true", help="Rebuild EXE with PyInstaller before packaging.")
@@ -135,7 +155,7 @@ def main() -> None:
     title = f"v{manifest['version']} — {manifest.get('title') or 'Affinity AI Manager'}"
     notes = manifest.get("notes") or ""
 
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    token = os.environ.get("GITHUB_TOKEN", "").strip() or _get_git_credential_token()
     if token:
         url = upload_via_api(args.repo, token, tag, title, notes, [zip_path, manifest_path])
         print(f">>> Published GitHub Release: {url}")
