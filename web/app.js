@@ -191,7 +191,7 @@ async function saveSvgAs(path){const r=await api('save_svg_as',path);toast(r.mes
 function vectorizeFilePrompt(){const free=S.gpu?.free||(S.gpu?.total&&S.gpu?.used!=null?S.gpu.total-S.gpu.used:0);const warn=(!S.unlimited_svg?.loaded&&free>0&&free<7500)?`<div class="note" style="margin:0 0 12px 0;background:#fff5df;border-color:#f0d799;color:#8a5a10">VRAM trống hiện còn khoảng <b>${Math.round(free)} MB</b> (&lt; 7.5 GB). Nên tắt bớt model GPU khác hoặc app đồ họa nặng để tránh tràn sang RAM.</div>`:'';showModal('Chuyển ảnh sang SVG (Unlimited-SVG)',`${warn}<p class="subtitle" style="margin-bottom:14px">Chọn ảnh PNG/JPG/WebP để AI vẽ lại thành vector SVG. File kết quả lưu tự động tại <code>D:\\affinity-dev\\svg-outputs</code> và xem trong mục <b>Ảnh đã xong</b>.</p><div class="field"><label>Temperature <b id="modal-svg-temp-lbl" style="margin-left:auto;color:var(--primary)">0.0</b></label><input id="modal-svg-temp" type="range" min="0" max="0.8" step="0.1" value="0" oninput="$('#modal-svg-temp-lbl').textContent=Number(this.value).toFixed(1)"><small>0.0–0.2 cho logo/chữ/diagram; 0.5–0.7 cho ảnh chụp/minh họa (tránh lặp nét).</small></div><div class="field"><label>Giới hạn token tối đa</label><select id="modal-svg-tokens"><option value="8192">8,192 tokens · Nhanh (logo / icon)</option><option value="16384" selected>16,384 tokens · Tiêu chuẩn (chi tiết)</option><option value="30000">30,000 tokens · Tối đa (ảnh rất phức tạp)</option></select></div>`,'Chọn ảnh & Chuyển SVG',async()=>{const temp=Number($('#modal-svg-temp').value),maxTok=Number($('#modal-svg-tokens').value);closeModal();const r=await api('vectorize_file',temp,maxTok);toast(r.message,!r.ok);await refresh()})}
 
 const updateSettings=renderSettings;renderSettings=function(){
- const u=S.update||{},v=S.app_version||{},busy=u.downloading||u.applying,isHost=S.mode==='maychu';
+ const u=S.update||{},eu=S.ext_update||{},v=S.app_version||{},busy=u.downloading||u.applying,ebusy=eu.downloading||eu.applying,isHost=S.mode==='maychu';
  return updateSettings()+`<div class="card" data-key="update-settings" style="max-width:650px;margin-top:18px">
   <div class="row"><h2>Phiên bản & Tự động cập nhật (GitHub)</h2>${pill('v'+esc(v.version||u.local_version||'3.2.0'),u.available?'busy':'ready')}</div>
   <p class="card-desc">Bản hiện tại: <b>v${esc(v.version||u.local_version||'3.2.0')}</b> (build <code>${esc(v.build||u.local_build||'')}</code>)${u.last_checked?' · Kiểm tra lúc '+esc(u.last_checked):''}.</p>
@@ -202,8 +202,18 @@ const updateSettings=renderSettings;renderSettings=function(){
   <div class="form-actions">
    <button class="btn" ${u.checking||busy?'disabled':''} onclick="checkUpdateNow()">${icon('refresh',13,u.checking?'spin':'')} Kiểm tra cập nhật</button>${u.available||busy?`<button class="btn primary" ${busy?'disabled':''} onclick="applyUpdateNow()">${busy?'Đang cập nhật…':'Tải & Tự động cập nhật'}</button>`:''}${isHost?`<button class="btn soft" onclick="publishUpdateNow()">Phát hành LAN</button>`:''}
   </div>
+  <hr style="border:none;border-top:1px solid #eceaf3;margin:16px 0">
+  <div class="row"><h3>Extension Chrome & Bridge</h3>${pill('v'+esc(eu.local_version||'?'),eu.available?'busy':'ready')}</div>
+  <p class="subtitle" style="margin:6px 0">Nguồn: <code>github.com/${esc(eu.github_repo||'onepsutnatjn77/tod-imagegen-extension')}</code></p>
+  ${eu.available||ebusy?`<div class="note" style="margin:8px 0"><b>Bản mới Extension: v${esc(eu.remote_version)}</b>${eu.size_kb?' · '+eu.size_kb+' KB':''}<br>${esc(eu.notes||eu.title||'')}</div>`:''}
+  ${eu.error?`<p class="subtitle" style="color:var(--red);margin-top:6px">${esc(eu.error)}</p>`:''}
+  <div class="form-actions">
+   <button class="btn" ${eu.checking||ebusy?'disabled':''} onclick="checkExtUpdateNow()">${icon('refresh',13,eu.checking?'spin':'')} Kiểm tra Extension</button>${eu.available||ebusy?`<button class="btn primary" ${ebusy?'disabled':''} onclick="applyExtUpdateNow()">${ebusy?'Đang cập nhật Extension…':'Cập nhật Extension'}</button>`:''}
+  </div>
  </div>`;
 };
 async function checkUpdateNow(){const r=await api('check_update');toast(r.message,!r.ok);await refresh();renderPage()}
 async function applyUpdateNow(){const r=await api('apply_update');toast(r.message,!r.ok);await refresh()}
+async function checkExtUpdateNow(){const r=await api('check_ext_update');toast(r.message,!r.ok);await refresh();renderPage()}
+async function applyExtUpdateNow(){const r=await api('apply_ext_update');toast(r.message,!r.ok);await refresh()}
 async function publishUpdateNow(){const r=await api('publish_update');toast(r.message,!r.ok);await refresh();renderPage()}

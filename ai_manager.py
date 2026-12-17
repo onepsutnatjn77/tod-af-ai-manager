@@ -13,7 +13,7 @@ from prompt_store import PromptStore
 from desktop import DesktopIntegration,SingleInstance
 from queue_progress import ProgressMonitor
 from autostart import is_autostart_enabled, set_autostart
-from updater import UpdateManager
+from updater import UpdateManager, ExtensionUpdateManager
 # Legacy editor imports this only if explicitly instantiated. No legacy editor is shown in UI3.
 from legacy_ui import Tooltip
 HERE=core.HERE
@@ -120,6 +120,7 @@ class Runtime:
     else:os._exit(0)
    except Exception:os._exit(0)
   self.updater=UpdateManager(lambda:(self.app.cfg if self.app else {}),lambda:(self.app.mode if self.app else 'maykhach'),log=self.log,on_quit=_quit_for_update,on_notify=_notify_tray)
+  self.ext_updater=ExtensionUpdateManager(lambda:(self.app.cfg if self.app else {}),log=self.log,on_notify=_notify_tray)
  def start(self):
   def tkloop():
    try:
@@ -331,6 +332,8 @@ class Runtime:
   self.closing=True;self.monitor.stop()
   try:self.updater.stop()
   except Exception:pass
+  try:self.ext_updater.stop()
+  except Exception:pass
   try:cleanup_temp_files(max_age_sec=60)
   except Exception:pass
   try:self.call(lambda:self.app.close(),timeout=4)
@@ -358,7 +361,7 @@ class Api:
     for row in obj if isinstance(obj,list) else [obj]:
      if 'NetworkCategory' in row:profile='Riêng tư (Private)' if row['NetworkCategory'] in (1,'Private') else 'Công cộng (Public)'
      if row.get('Name')=='Private' and 'Enabled' in row:firewall='Đang bật' if row['Enabled'] else 'Đang tắt'
-   return safe({'mode':a.mode,'server':bool(h.get('ok')),'bridge':b.get('status')=='online','extension':bool(b.get('worker_connected')),'fal':bool((h.get('cloud') or {}).get('has_key')),'models_loaded':h.get('models_loaded',[]),'loading':h.get('loading',[]),'lama':h.get('lama',{}),'bonsai':h.get('bonsai',{}),'qwen_edit':h.get('qwen_edit',{}),'flux3_klein':h.get('flux3_klein',{}),'unlimited_svg':h.get('unlimited_svg',{}),'seedvr2':h.get('seedvr2',{}),'ops':ops,'errors':a.errors,'gpu':{'name':h.get('gpu_name') or h.get('name','GPU máy chủ'),'used':h.get('gpu_used_mb') or h.get('vram_allocated_mb',0),'total':h.get('gpu_total_mb') or h.get('vram_total_mb',0),'free':h.get('gpu_free_mb',0)},'idle_minutes':cfg.get('idle_unload_min',10),'idle_seconds':round(a.idle_age()),'host':cfg.get('server_host',''),'token_set':bool(cfg.get('server_token')),'share':cfg.get('lan_share',True),'lan':a.lan_h,'profile':profile,'firewall':firewall,'routes':cfg['routes'],'functions':FUNCTIONS,'supported':SUPPORTED,'providers':cfg.get('providers',{}),'extension_providers':cfg.get('extension_providers',[]),'extension_models':cfg.get('extension_models',{}),'extension_data':a.ext.get('providers',{}),'mai_models':cfg.get('mai_models',[]),'jobs':jobs,'quick_jobs':quick[-8:],'svg_history':r.svg_history,'logs':r.logs[-80:],'capture_id':r.last_capture,'theme':cfg.get('ui3_theme','light'),'heartbeats':a.ui_heartbeats,'editor_foreground':cfg.get('editor_foreground',True),'close_behavior':cfg.get('close_behavior','tray'),'autostart':is_autostart_enabled(),'paused':r.paused,'job_progress':r.progress_snapshot(),'update':r.updater.status(),'app_version':r.updater.local()})
+   return safe({'mode':a.mode,'server':bool(h.get('ok')),'bridge':b.get('status')=='online','extension':bool(b.get('worker_connected')),'fal':bool((h.get('cloud') or {}).get('has_key')),'models_loaded':h.get('models_loaded',[]),'loading':h.get('loading',[]),'lama':h.get('lama',{}),'bonsai':h.get('bonsai',{}),'qwen_edit':h.get('qwen_edit',{}),'flux3_klein':h.get('flux3_klein',{}),'unlimited_svg':h.get('unlimited_svg',{}),'seedvr2':h.get('seedvr2',{}),'ops':ops,'errors':a.errors,'gpu':{'name':h.get('gpu_name') or h.get('name','GPU máy chủ'),'used':h.get('gpu_used_mb') or h.get('vram_allocated_mb',0),'total':h.get('gpu_total_mb') or h.get('vram_total_mb',0),'free':h.get('gpu_free_mb',0)},'idle_minutes':cfg.get('idle_unload_min',10),'idle_seconds':round(a.idle_age()),'host':cfg.get('server_host',''),'token_set':bool(cfg.get('server_token')),'share':cfg.get('lan_share',True),'lan':a.lan_h,'profile':profile,'firewall':firewall,'routes':cfg['routes'],'functions':FUNCTIONS,'supported':SUPPORTED,'providers':cfg.get('providers',{}),'extension_providers':cfg.get('extension_providers',[]),'extension_models':cfg.get('extension_models',{}),'extension_data':a.ext.get('providers',{}),'mai_models':cfg.get('mai_models',[]),'jobs':jobs,'quick_jobs':quick[-8:],'svg_history':r.svg_history,'logs':r.logs[-80:],'capture_id':r.last_capture,'theme':cfg.get('ui3_theme','light'),'heartbeats':a.ui_heartbeats,'editor_foreground':cfg.get('editor_foreground',True),'close_behavior':cfg.get('close_behavior','tray'),'autostart':is_autostart_enabled(),'paused':r.paused,'job_progress':r.progress_snapshot(),'update':r.updater.status(),'ext_update':r.ext_updater.status(),'app_version':r.updater.local()})
   try:return r.call(read)
   except Exception:return {'error':'Đang kết nối bộ điều phối…'}
  def action(self,name,value=None):
@@ -482,6 +485,8 @@ class Api:
   return {'ok':False,'message':msg}
  def check_update(self):return self._rt.updater.check_now(quiet=False,prompt_user=True)
  def apply_update(self):return self._rt.updater.apply_update()
+ def check_ext_update(self):return self._rt.ext_updater.check_now(quiet=False,prompt_user=True)
+ def apply_ext_update(self):return self._rt.ext_updater.apply_update()
  def publish_update(self):return self._rt.updater.publish_local_update()
  def save_erase_params(self,grow,feather):
   try:
@@ -637,7 +642,7 @@ def main():
    return files[0] if files else None
   runtime.app.router.choose_export_folder=choose_export_folder
   def loaded():
-   runtime.desktop.setup();runtime.monitor.start();runtime.updater.start()
+   runtime.desktop.setup();runtime.monitor.start();runtime.updater.start();runtime.ext_updater.start()
    if '--queue-focus-test' in sys.argv:
     from queue_focus_test import run_test
     threading.Thread(target=run_test,args=(runtime,api),daemon=True).start()

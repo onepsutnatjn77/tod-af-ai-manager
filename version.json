@@ -1,6 +1,6 @@
 {
-  "version": "3.2.1",
+  "version": "3.2.2",
   "build": "20261217.1",
-  "title": "GitHub Auto-Update + Clipboard Guard",
-  "notes": "Tự động kiểm tra bản mới từ GitHub Releases (tod-af-ai-manager), hiện hộp thoại Yes/No để tự tải, cài đặt, xóa bản cũ và khởi động lại; kèm tính năng bảo vệ clipboard Affinity Nodes."
+  "title": "Tự động cập nhật cả AI Manager & Chrome Extension",
+  "notes": "Tích hợp tự động kiểm tra và cập nhật Chrome Extension TodBotAgent + Bridge từ GitHub Releases (onepsutnatjn77/tod-imagegen-extension), kèm hộp thoại Yes/No và tự reload Chrome extension."
 }

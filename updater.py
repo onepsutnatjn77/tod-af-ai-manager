@@ -19,6 +19,7 @@ from pathlib import Path
 from core import HERE
 
 DEFAULT_GITHUB_REPO = "onepsutnatjn77/tod-af-ai-manager"
+DEFAULT_EXT_GITHUB_REPO = "onepsutnatjn77/tod-imagegen-extension"
 USER_AGENT = "AffinityAIManager-Updater/1.0"
 
 
@@ -531,3 +532,328 @@ Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
             return {"ok": True, "message": f"Đã phát hành bản LAN v{m['version']} ({round(m['size'] / (1024 * 1024), 1)} MB).", "manifest": m}
         except Exception as e:
             return {"ok": False, "message": f"Chưa phát hành được bản LAN: {e}"}
+
+
+class ExtensionUpdateManager:
+    """GitHub Releases auto-updater for TodBotAgent Chrome Extension + Local Bridge."""
+
+    def __init__(self, get_cfg, log=None, on_notify=None):
+        self._get_cfg = get_cfg
+        self._log = log or (lambda m: None)
+        self._on_notify = on_notify
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._prompted_key = ""
+        self._prompt_open = False
+        self._remote_manifest: dict = {}
+        self._state = {
+            "local_version": "",
+            "ext_dir": "",
+            "available": False,
+            "remote_version": "",
+            "remote_build": "",
+            "title": "",
+            "notes": "",
+            "size_kb": 0.0,
+            "github_repo": DEFAULT_EXT_GITHUB_REPO,
+            "checking": False,
+            "downloading": False,
+            "applying": False,
+            "progress_pct": 0,
+            "error": "",
+            "last_checked": "",
+        }
+        self._refresh_local()
+
+    def _find_ext_dir(self) -> Path | None:
+        try:
+            import core
+            return core.discover_extension_dir(self._get_cfg() or {})
+        except Exception:
+            return None
+
+    def _refresh_local(self) -> tuple[Path | None, str]:
+        ext_dir = self._find_ext_dir()
+        ver = ""
+        if ext_dir and (ext_dir / "manifest.json").is_file():
+            try:
+                d = json.loads((ext_dir / "manifest.json").read_text(encoding="utf-8-sig"))
+                ver = str(d.get("version") or "").strip()
+            except Exception:
+                pass
+        with self._lock:
+            self._state["local_version"] = ver
+            self._state["ext_dir"] = str(ext_dir) if ext_dir else ""
+        return ext_dir, ver
+
+    def status(self) -> dict:
+        with self._lock:
+            return dict(self._state)
+
+    def _repo_and_headers(self) -> tuple[str, dict]:
+        cfg = self._get_cfg() or {}
+        repo = str(cfg.get("ext_github_repo") or DEFAULT_EXT_GITHUB_REPO).strip().strip("/")
+        tok = str(cfg.get("update_github_token") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        return repo, headers
+
+    def start(self) -> None:
+        if any(a.endswith("-test") for a in sys.argv) or "--web-test" in sys.argv:
+            return
+
+        def loop():
+            if self._stop.wait(10.0):
+                return
+            while not self._stop.is_set():
+                try:
+                    self.check_now(quiet=True, prompt_user=True)
+                except Exception:
+                    pass
+                if self._stop.wait(300.0):
+                    return
+
+        threading.Thread(target=loop, name="ext-update-checker", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _trigger_prompt(self, data: dict, local_ver: str) -> None:
+        key = f"{data.get('version', '')}|{data.get('build', '')}"
+        with self._lock:
+            if self._prompt_open or self._prompted_key == key:
+                return
+            if self._state["downloading"] or self._state["applying"]:
+                return
+            self._prompt_open = True
+            self._prompted_key = key
+
+        def ask():
+            try:
+                if os.name != "nt":
+                    return
+                ver = data.get("version") or ""
+                notes = (data.get("notes") or "").strip()
+                size_kb = round(int(data.get("size") or 0) / 1024, 1)
+                msg = (
+                    f"Extension TodBotAgent đã có bản mới: v{ver}\n"
+                    f"Phiên bản hiện tại: v{local_ver or '?'}\n"
+                    f"Dung lượng: {size_kb} KB\n"
+                    + (f"\nThay đổi:\n{notes[:450]}\n" if notes else "")
+                    + "\nBấm Yes để tự động tải, cập nhật Extension + Bridge (xóa file cũ) và tự tải lại trong Chrome."
+                )
+                flags = 0x00000004 | 0x00000040 | 0x00010000 | 0x00040000
+                res = ctypes.windll.user32.MessageBoxW(None, msg, "TodBotAgent Extension — Có bản cập nhật mới", flags)
+                if res == 6:
+                    self.apply_update(skip_recheck=True)
+            except Exception as e:
+                self._log(f"Lỗi hộp thoại cập nhật Extension: {e}")
+            finally:
+                with self._lock:
+                    self._prompt_open = False
+
+        threading.Thread(target=ask, name="ext-update-prompt", daemon=True).start()
+
+    def check_now(self, quiet: bool = False, prompt_user: bool = False) -> dict:
+        ext_dir, local_ver = self._refresh_local()
+        repo, headers = self._repo_and_headers()
+        if not ext_dir:
+            with self._lock:
+                self._state.update(checking=False, error="" if quiet else "Chưa tìm thấy thư mục extension TodBotAgent.")
+            return {"ok": False, "message": "Chưa tìm thấy thư mục extension TodBotAgent trên máy này."}
+
+        with self._lock:
+            if self._state["downloading"] or self._state["applying"]:
+                return {"ok": False, "message": "Đang cập nhật Extension…"}
+            self._state["checking"] = True
+            self._state["error"] = ""
+            self._state["github_repo"] = repo
+
+        try:
+            url = f"https://api.github.com/repos/{repo}/releases/latest"
+            try:
+                rel = _http_get_json(url, headers=headers, timeout=12)
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    with self._lock:
+                        self._state.update(checking=False, available=False, last_checked=time.strftime("%H:%M:%S"))
+                    return {"ok": True, "available": False, "message": f"Extension đang ở bản mới nhất (v{local_ver})."}
+                raise RuntimeError(f"GitHub API lỗi HTTP {e.code}") from e
+
+            assets = rel.get("assets") or []
+            manifest_asset = next((a for a in assets if str(a.get("name") or "").lower() == "manifest.json"), None)
+            zip_asset = next((a for a in assets if str(a.get("name") or "").lower().endswith(".zip")), None)
+            if not zip_asset:
+                with self._lock:
+                    self._state.update(checking=False, available=False, last_checked=time.strftime("%H:%M:%S"))
+                return {"ok": True, "available": False, "message": f"Extension đang ở bản mới nhất (v{local_ver})."}
+
+            manifest: dict = {}
+            if manifest_asset and manifest_asset.get("browser_download_url"):
+                try:
+                    manifest = _http_get_json(manifest_asset["browser_download_url"], headers=headers, timeout=12)
+                except Exception:
+                    manifest = {}
+
+            tag = str(rel.get("tag_name") or "").lstrip("vV").strip()
+            version = str(manifest.get("version") or tag or "0.0.0").strip()
+            build = str(manifest.get("build") or "").strip()
+            title = str(manifest.get("title") or rel.get("name") or f"Extension v{version}").strip()
+            notes = str(manifest.get("notes") or rel.get("body") or "").strip()
+            size = int(manifest.get("size") or zip_asset.get("size") or 0)
+            sha256 = str(manifest.get("sha256") or "").strip().lower()
+            download_url = str(zip_asset.get("browser_download_url") or "").strip()
+
+            data = {
+                "version": version,
+                "build": build,
+                "title": title,
+                "notes": notes,
+                "size": size,
+                "sha256": sha256,
+                "download_url": download_url,
+            }
+            newer = bool(download_url and is_newer({"version": version, "build": ""}, {"version": local_ver, "build": ""}))
+            with self._lock:
+                self._remote_manifest = data if download_url else {}
+                self._state.update(
+                    checking=False,
+                    last_checked=time.strftime("%H:%M:%S"),
+                    available=newer,
+                    remote_version=version if newer else "",
+                    remote_build=build if newer else "",
+                    title=title,
+                    notes=notes,
+                    size_kb=round(size / 1024, 1),
+                    error="",
+                )
+            if newer:
+                if prompt_user:
+                    self._trigger_prompt(data, local_ver)
+                return {"ok": True, "available": True, "message": f"Extension có bản mới v{version}."}
+            return {"ok": True, "available": False, "message": f"Extension đang ở bản mới nhất (v{local_ver})."}
+        except Exception as e:
+            msg = str(e)
+            with self._lock:
+                self._state["checking"] = False
+                if not quiet:
+                    self._state["error"] = msg
+            return {"ok": False, "message": f"Chưa kiểm tra được Extension: {msg}"}
+
+    def apply_update(self, skip_recheck: bool = False) -> dict:
+        if not skip_recheck:
+            chk = self.check_now(quiet=False, prompt_user=False)
+            if not chk.get("ok"):
+                return chk
+        ext_dir, _ = self._refresh_local()
+        if not ext_dir:
+            return {"ok": False, "message": "Không tìm thấy thư mục extension."}
+        with self._lock:
+            if not self._state["available"] or not self._remote_manifest:
+                return {"ok": False, "message": "Extension chưa có bản cập nhật mới hơn."}
+            if self._state["downloading"] or self._state["applying"]:
+                return {"ok": False, "message": "Đang cập nhật Extension…"}
+            self._state["downloading"] = True
+            self._state["progress_pct"] = 10
+            self._state["error"] = ""
+            manifest = dict(self._remote_manifest)
+
+        def worker():
+            root_dir = ext_dir.parent
+            staging = HERE / "_ext_update_staging"
+            zip_path = staging / "ext_update.zip"
+            extract_dir = staging / "extracted"
+            try:
+                _, headers = self._repo_and_headers()
+                headers = dict(headers)
+                headers["Accept"] = "application/octet-stream"
+                shutil.rmtree(staging, ignore_errors=True)
+                staging.mkdir(parents=True, exist_ok=True)
+
+                req = urllib.request.Request(manifest["download_url"], headers=headers, method="GET")
+                h = hashlib.sha256()
+                with urllib.request.urlopen(req, timeout=120) as r, open(zip_path, "wb") as f:
+                    while True:
+                        chunk = r.read(128 * 1024)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        h.update(chunk)
+                with self._lock:
+                    self._state["progress_pct"] = 65
+
+                expected_sha = str(manifest.get("sha256") or "").lower().strip()
+                if expected_sha and h.hexdigest().lower() != expected_sha:
+                    raise RuntimeError("File ZIP Extension sai mã SHA256.")
+
+                with zipfile.ZipFile(zip_path) as z:
+                    if z.testzip() is not None:
+                        raise RuntimeError("File ZIP Extension bị hỏng.")
+                    z.extractall(extract_dir)
+
+                src_root = extract_dir / "todbot-imagegen"
+                if not src_root.is_dir():
+                    src_root = extract_dir
+                src_ext = src_root / "extension"
+                if not (src_ext / "manifest.json").is_file():
+                    raise RuntimeError("Gói Extension thiếu extension/manifest.json.")
+
+                with self._lock:
+                    self._state["downloading"] = False
+                    self._state["applying"] = True
+                    self._state["progress_pct"] = 85
+
+                # Mirror extension/ while preserving machine-local bridge-config.js
+                subprocess.run(
+                    ["robocopy", str(src_ext), str(ext_dir), "/MIR", "/XF", "bridge-config.js", "/NFL", "/NDL", "/NJH", "/NJS"],
+                    creationflags=0x08000000,
+                )
+                # Copy top-level bridge files while preserving bridge-config.json / data / sqlite
+                skip_top = {"bridge-config.json", "extension-id.txt", "queue.sqlite"}
+                for item in src_root.iterdir():
+                    if item.is_file() and item.name not in skip_top:
+                        shutil.copy2(item, root_dir / item.name)
+
+                # Ask running bridge to trigger chrome.runtime.reload() in Chrome
+                try:
+                    cfg_path = root_dir / "bridge-config.json"
+                    if cfg_path.is_file():
+                        bcfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+                        btok = str(bcfg.get("token") or "").strip()
+                        if btok:
+                            rreq = urllib.request.Request(
+                                "http://127.0.0.1:5683/api/extension/reload",
+                                data=b"{}",
+                                headers={"X-Bridge-Token": btok, "Content-Type": "application/json"},
+                                method="POST",
+                            )
+                            urllib.request.urlopen(rreq, timeout=5).close()
+                except Exception:
+                    pass
+
+                shutil.rmtree(staging, ignore_errors=True)
+                _, new_ver = self._refresh_local()
+                with self._lock:
+                    self._state.update(
+                        downloading=False,
+                        applying=False,
+                        available=False,
+                        remote_version="",
+                        progress_pct=100,
+                        error="",
+                    )
+                msg = f"Đã cập nhật TodBotAgent Extension lên v{new_ver or manifest.get('version')} và gửi lệnh tải lại Chrome."
+                self._log(msg)
+                if self._on_notify:
+                    try:
+                        self._on_notify(msg)
+                    except Exception:
+                        pass
+            except Exception as e:
+                self._log(f"Lỗi cập nhật Extension: {e}")
+                with self._lock:
+                    self._state.update(downloading=False, applying=False, progress_pct=0, error=str(e))
+
+        threading.Thread(target=worker, name="apply-ext-update", daemon=True).start()
+        return {"ok": True, "message": f"Đang tải & cập nhật Extension v{manifest.get('version')}…"}
