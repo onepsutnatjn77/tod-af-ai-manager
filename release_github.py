@@ -106,16 +106,20 @@ def upload_via_api(repo: str, token: str, tag: str, title: str, notes: str, file
     return str(rel.get("html_url") or "")
 
 
-def _get_git_credential_token() -> str:
+def _get_git_credential_token(owner: str = "") -> str:
     """Ask Git Credential Manager for the already-authenticated github.com token (never logged)."""
+    payload = "protocol=https\nhost=github.com\n"
+    if owner:
+        payload += f"username={owner}\n"
+    payload += "\n"
     try:
         p = subprocess.run(
             ["git", "credential", "fill"],
-            input="protocol=https\nhost=github.com\n\n",
+            input=payload,
             text=True,
             capture_output=True,
-            timeout=10,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            timeout=15,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"},
         )
         if p.returncode == 0:
             for line in p.stdout.splitlines():
@@ -155,7 +159,8 @@ def main() -> None:
     title = f"v{manifest['version']} — {manifest.get('title') or 'Affinity AI Manager'}"
     notes = manifest.get("notes") or ""
 
-    token = os.environ.get("GITHUB_TOKEN", "").strip() or _get_git_credential_token()
+    owner = args.repo.split("/", 1)[0] if "/" in args.repo else ""
+    token = os.environ.get("GITHUB_TOKEN", "").strip() or _get_git_credential_token(owner)
     if token:
         url = upload_via_api(args.repo, token, tag, title, notes, [zip_path, manifest_path])
         print(f">>> Published GitHub Release: {url}")
