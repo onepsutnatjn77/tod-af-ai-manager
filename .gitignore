@@ -1,0 +1,26 @@
+# Secrets & local machine configs (NEVER commit)
+config.json
+provider_keys.json
+return_queue.json
+data/
+clipboard.log*
+*.log
+ui3_startup_error.txt
+ui31_native_error.txt
+
+# Build, dist, backups & caches
+dist/
+dist-*/
+build/
+build-*/
+backup-*/
+*.bak_*
+_update_staging/
+_release_out/
+webview_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.zip
+*.exe
+!native/*.dll

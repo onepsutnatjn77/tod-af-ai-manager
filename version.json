@@ -1,0 +1,6 @@
+{
+  "version": "3.2.1",
+  "build": "20261217.1",
+  "title": "GitHub Auto-Update + Clipboard Guard",
+  "notes": "Tự động kiểm tra bản mới từ GitHub Releases (tod-af-ai-manager), hiện hộp thoại Yes/No để tự tải, cài đặt, xóa bản cũ và khởi động lại; kèm tính năng bảo vệ clipboard Affinity Nodes."
+}

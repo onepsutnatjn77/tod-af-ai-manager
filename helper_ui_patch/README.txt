@@ -1,0 +1,1 @@
+GPU PC đã cập nhật helper. Trên máy khách cũ, nếu vẫn có khay TodBot riêng: đợi hết tác vụ, sao lưu ba file cùng tên trong todbot-helper, chép ba file UI này vào đúng thư mục helper rồi khởi động lại helper. Không chép server/config/key từ GPU sang máy khách. API hủy nhận mới của helper client cần kiểm tra riêng; bản Manager vẫn tương thích /todbot/jobs cũ.

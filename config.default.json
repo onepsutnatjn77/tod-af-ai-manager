@@ -1,0 +1,17 @@
+{
+  "mode": "auto",
+  "port": 7860,
+  "bgremove_dir": "D:\\affinity-dev\\bgremove",
+  "server_python": "D:\\affinity-dev\\bgremove\\.venv\\Scripts\\pythonw.exe",
+  "bridge_dir": "D:\\LEARN\\AI Local\\Tod Workflow Design\\day-1-foundation\\integrations\\todbot-imagegen",
+  "studio_root": "D:\\LEARN\\AI Local\\Tod Workflow Design\\day-1-foundation",
+  "helper_dir": "",
+  "desktop_config": "",
+  "lan_share": true,
+  "idle_unload_min": 10,
+  "server_host": "",
+  "server_token": "",
+  "remembered_servers": [],
+  "mai_models": ["MAI-Image-2.6", "MAI-Image-2.6-Flash"],
+  "extension_dir": ""
+}
