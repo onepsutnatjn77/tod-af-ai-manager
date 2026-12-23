@@ -1,6 +1,6 @@
 {
-  "version": "3.2.2",
-  "build": "20261217.1",
-  "title": "Tự động cập nhật cả AI Manager & Chrome Extension",
-  "notes": "Tích hợp tự động kiểm tra và cập nhật Chrome Extension TodBotAgent + Bridge từ GitHub Releases (onepsutnatjn77/tod-imagegen-extension), kèm hộp thoại Yes/No và tự reload Chrome extension."
+  "version": "3.2.3",
+  "build": "20261223.1",
+  "title": "Sửa thông báo lỗi khởi động (hiển thị đúng lỗi thật)",
+  "notes": "Ghi đầy đủ chi tiết traceback vào ui3_startup_error.txt và hiển thị đúng nguyên nhân lỗi trong hộp thoại thay vì báo chung là lỗi WebView2; sửa lỗi runtime.desktop khi chưa khởi tạo."
 }

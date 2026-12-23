@@ -152,7 +152,12 @@ class Runtime:
          except Exception:pass
      return value
     a.ack_results=ack;a.router.ack_results=ack;self.ready.set();a.mainloop()
-   except Exception as e:self.error=type(e).__name__;self.ready.set()
+   except Exception as e:
+    import traceback
+    self.error=f'{type(e).__name__}: {e}\n{traceback.format_exc()}'
+    try:(HERE/'ui3_startup_error.txt').write_text(self.error,encoding='utf-8')
+    except Exception:pass
+    self.ready.set()
   threading.Thread(target=tkloop,name='v2-controller',daemon=True).start()
   ensure_temp_dir()
   cleanup_temp_files(max_age_sec=300)
@@ -161,7 +166,8 @@ class Runtime:
     time.sleep(600)
     cleanup_temp_files(max_age_sec=1800)
   threading.Thread(target=cleaner_loop,name='temp-cleaner',daemon=True).start()
-  if not self.ready.wait(20) or self.error:raise RuntimeError('Không bật được bộ điều phối. Xem hướng dẫn khôi phục v2.')
+  if not self.ready.wait(20):raise RuntimeError('Bộ điều phối v2 khởi động quá 20 giây (timeout).')
+  if self.error:raise RuntimeError(f'Không bật được bộ điều phối:\n{self.error[:800]}')
  def call(self,fn,timeout=15):
   event=threading.Event();result={}
   def run(_):
@@ -663,15 +669,20 @@ def main():
   runtime.desktop.dispose();runtime.close();instance.release()
   os._exit(0)
  except Exception as e:
-  try:(HERE/'ui3_startup_error.txt').write_text(type(e).__name__,encoding='utf-8')
+  import traceback
+  tb=traceback.format_exc()
+  try:(HERE/'ui3_startup_error.txt').write_text(tb,encoding='utf-8')
   except Exception:pass
-  fallback('Không bật được giao diện WebView2. Kiểm tra Microsoft Edge WebView2 Runtime và .NET Framework 4.6.2 trở lên. Có thể chạy ROLLBACK_v2.bat trong D:\\affinity-dev\\ai-manager_v2_20261108 để quay lại. Không cần đóng tài liệu Affinity.')
-  runtime.desktop.dispose();runtime.close();instance.release()
+  err_short=f'{type(e).__name__}: {e}'
+  fallback(f'Không bật được Affinity AI Manager.\n\nLỗi thật: {err_short[:500]}\n\nChi tiết đã lưu tại:\n{HERE/"ui3_startup_error.txt"}\n\n(Nếu là lỗi WebViewException, hãy cài Microsoft Edge WebView2 Runtime và .NET Framework 4.6.2+.)')
+  try:
+   if 'runtime' in locals() and runtime.desktop:runtime.desktop.dispose()
+  except Exception:pass
+  try:
+   if 'runtime' in locals():runtime.close()
+  except Exception:pass
+  try:instance.release()
+  except Exception:pass
   os._exit(0)
- except Exception as e:
-  (HERE/'main_trace.log').write_text((HERE/'main_trace.log').read_text(encoding='utf-8')+f"Step Exception: {e}\n", encoding='utf-8')
-  try:(HERE/'ui3_startup_error.txt').write_text(type(e).__name__,encoding='utf-8')
-  except Exception:pass
-  fallback('Không bật được giao diện WebView2. Kiểm tra Microsoft Edge WebView2 Runtime và .NET Framework 4.6.2 trở lên. Có thể chạy ROLLBACK_v2.bat trong D:\\affinity-dev\\ai-manager_v2_20261108 để quay lại. Không cần đóng tài liệu Affinity.')
 
 if __name__=='__main__':main()
